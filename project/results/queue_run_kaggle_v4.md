@@ -28,3 +28,33 @@ Fold-to-fold std drops from 0.102 to 0.068.
 
 ## Cost
 Throughput 1,764 (BCE) vs 1,706 (top-push) samples/s on T4 (-3.3%); peak memory 1,115 MiB for both.
+
+## Extra significance checks (same 30 pairs)
+paired t p=0.24, Wilcoxon p=0.52, seed-level (10 pairs) t p=0.18, 3-fold ensemble per seed 0.515 -> 0.534 (p=0.35).
+TPR@1e-4 p=0.92, TPR@1e-2 p=0.71, AUC +0.0025 (p=0.09). Variance (Levene) p=0.12.
+Diff sd 0.092 -> about 164 pairs (55 seeds) needed to detect +0.02 at 80% power.
+
+## Why the gain is small (analysis/, no extra training)
+**H1 "the batch max targets FPR ~3%, not 0.1%": not supported.** Benign per batch = 31.5, so the batch max is near the
+top 3.1% of benign. But the gain is at low FPR, not at 3% (`analysis/fpr_profile.py`):
+
+| FPR | val diff | test diff [95% CI] |
+|---|---|---|
+| 0.1% | +0.012 | +0.020 [-0.014, +0.055] |
+| 0.3% | +0.005 | +0.019 [-0.003, +0.041] |
+| 1% | +0.001 | +0.003 |
+| 3% | +0.000 | +0.005 |
+| 10% | +0.000 | +0.005 |
+
+Val TPR at FPR 3% is already 0.985. The term is active: ~5% of malware per batch sit inside the margin and it is ~22%
+of the loss (`analysis/hinge_activity.py`), so it lifts a few hard malware samples.
+
+**H3 "test false alarms are not learnable from train": supported** (`analysis/top_false_positives.py`).
+- The 8 top benign (= FPR 1e-3 on 8,003) over 30 runs are only 73 distinct samples; 12 appear in 10+ runs.
+- Baseline and rank loss share the same recurring ones (2457, 5531, 5888, 3711, 3741, ...).
+- 0% of them have a 512-token prefix seen in train, vs 7.2% of all test benign. All are `report_clean`.
+- Missed malware at FPR 1e-3: 5% prefix-seen-in-train, vs 17% of detected malware.
+Limit: "seen" = exact 512-token prefix match; near duplicates are not counted.
+
+Conclusion: low-FPR FoM is set by a few dozen benign samples new in April 2022, so a training-loss change has
+limited reach; drift handling is the more promising direction.
