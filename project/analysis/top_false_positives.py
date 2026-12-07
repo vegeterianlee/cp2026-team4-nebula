@@ -1,3 +1,7 @@
+"""Hypothesis 3: which test benign samples set TPR@1e-3 (top 8 of 8,003), do they recur, and is their 512-token prefix in train?
+
+Run from project/: python analysis/top_false_positives.py [results_dir]  (default kaggle_out/v4/results)
+"""
 import numpy as np,hashlib,collections,sys
 sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__)))); import eval as ev
 from sklearn.metrics import roc_curve

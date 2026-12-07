@@ -1,3 +1,7 @@
+"""Hypothesis 1: where (which FPR) does the rank loss change TPR? Paired diffs over 30 (seed, fold), val and test.
+
+Run from project/: python analysis/fpr_profile.py [results_dir]  (default kaggle_out/v4/results)
+"""
 import numpy as np,glob,sys
 from scipy import stats
 from sklearn.metrics import roc_curve

@@ -1,3 +1,7 @@
+"""How active is the top-push term? Samples 96-size batches from val logits: share of malware inside the margin, hinge vs BCE.
+
+Run from project/: python analysis/hinge_activity.py [results_dir]  (default kaggle_out/v4/results)
+"""
 import sys
 import numpy as np
 R=sys.argv[1] if len(sys.argv)>1 else 'kaggle_out/v4/results'; rng=np.random.default_rng(0)
