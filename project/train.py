@@ -4,7 +4,8 @@ The training loop is copied from train_fold() in nebula_baseline_colab.ipynb (ru
 the only difference between configs is the loss function.
 
 Two split modes:
-  --split paper   KFold(3, shuffle, random_state=1763), same folds as the baseline notebook.
+  --split paper   KFold(3, shuffle, random_state=seed): each seed has its own folds, and every
+                  method run with the same seed uses the same folds.
                   Use for the final test-set comparison.
   --split grouped GroupKFold(3) grouped by a hash of the first 512 tokens, so identical reports
                   never sit on both sides (README 4.1). Use this val to choose --lam and --margin.
