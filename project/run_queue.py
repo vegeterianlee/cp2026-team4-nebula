@@ -6,12 +6,16 @@ Stages (each waits for the previous one):
   -  select      pick (lam, margin) with the highest mean val TPR@1e-3 in stage B (never the test set)
   C  final       paper split, test scored: rank loss with the picked (lam, margin), seeds 1..10
   -  report      eval.py summaries and the paired test comparison baseline vs rank (30 pairs)
+  D  extend      paper split, test scored: baseline and the picked rank loss, seeds 11..57, so that
+                 seeds 1..57 give 171 pairs (sample size fixed before running, README 7.7). Run after C,
+                 or alone with --pick LAM MARGIN; analysis/extended_pairs.py merges it with stage C.
 
 Each job is one (config, seed) = 3 folds, ~7 min on a T4. A job whose 3 run JSONs already exist is
 skipped, so the queue can be restarted after a timeout. Time estimate on 2 T4s: about 3 h.
 
   python run_queue.py --out /kaggle/working/results            # everything
   python run_queue.py --out ... --stages B --dry-run             # print the jobs only
+  python run_queue.py --out ... --stages D --pick 0.1 1          # 94 more jobs, about 5 h on 2 T4s
 """
 import argparse
 import itertools
@@ -30,6 +34,7 @@ sys.path.insert(0, HERE)
 import eval as ev  # noqa: E402
 
 FINAL_SEEDS = list(range(1, 11))
+EXT_SEEDS = list(range(11, 58))  # stage D, fixed in advance by a power calculation (README 7.7)
 TUNE_SEEDS = [1, 2]
 LAMS = [0.1, 0.3, 1.0]
 MARGINS = [0.5, 1.0, 2.0]
@@ -84,6 +89,26 @@ def select(out):
 def stage_c(lam, m):
     return [job(rank_name(lam, m), s, "--loss", "rank", "--lam", str(lam), "--margin", str(m))
             for s in FINAL_SEEDS]
+
+
+def stage_d(lam, m):
+    # baseline and rank loss of one seed back to back: a queue cut short still leaves whole pairs
+    jobs = []
+    for s in EXT_SEEDS:
+        jobs += [job("baseline", s),
+                 job(rank_name(lam, m), s, "--loss", "rank", "--lam", str(lam), "--margin", str(m))]
+    return jobs
+
+
+def picked(out, pick):
+    """(lam, margin) chosen in stage B: --pick, else the selection.json that stage B wrote."""
+    if pick:
+        return pick[0], pick[1]
+    p = os.path.join(out, "selection.json")
+    if not os.path.exists(p):
+        sys.exit("stage D needs the stage-B pick: run stage B first or pass --pick LAM MARGIN")
+    d = json.load(open(p))["picked"]
+    return d["lam"], d["margin"]
 
 
 def done(out, j):
@@ -144,6 +169,8 @@ def main():
     ap.add_argument("--gpus", type=int, nargs="+")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--steps", type=int, help="override train.py --steps (smoke tests only)")
+    ap.add_argument("--pick", type=float, nargs=2, metavar=("LAM", "MARGIN"),
+                    help="stage D only: the (lam, margin) stage B picked, if selection.json is not in --out")
     a = ap.parse_args()
     gpus = a.gpus
     if gpus is None:
@@ -153,12 +180,20 @@ def main():
 
     # A and B have no dependency on each other: one queue keeps both GPUs busy
     jobs = (stage_a() if "A" in a.stages else []) + (stage_b() if "B" in a.stages else [])
-    run_jobs(jobs, a.out, gpus, a.dry_run, a.steps)
+    if jobs:
+        run_jobs(jobs, a.out, gpus, a.dry_run, a.steps)
     if "C" in a.stages:
         lam, m = (0.1, 1.0) if a.dry_run else select(a.out)
         run_jobs(stage_c(lam, m), a.out, gpus, a.dry_run, a.steps)
         if not a.dry_run:
             report(a.out, lam, m)
+    if "D" in a.stages:
+        lam, m = picked(a.out, a.pick) if (a.pick or not a.dry_run) else (0.1, 1.0)
+        run_jobs(stage_d(lam, m), a.out, gpus, a.dry_run, a.steps)
+        if not a.dry_run:
+            # pairs present in --out only; analysis/extended_pairs.py adds stage C from another folder
+            subprocess.call([sys.executable, os.path.join(HERE, "eval.py"), "--base", "baseline",
+                             "--new", rank_name(lam, m), "--logits", os.path.join(a.out, "logits")])
 
 
 if __name__ == "__main__":

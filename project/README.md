@@ -318,3 +318,19 @@ python test_rankloss.py   # 손실 함수 단위 테스트
 python test_eval.py       # 평가 코드 점검
 ```
 
+### 7.7 추가 실험: 171쌍 비교 (실행 전에 정한 계획)
+
+7.3의 30쌍 비교는 신뢰구간이 0을 포함해서, rank loss의 +0.020이 실제 이득인지 판정하지 못했습니다. 그래서 같은 비교를 seed를 늘려 한 번 더 합니다. 아래 계획은 D 단계를 실행하기 전에 정했고, 결과를 본 뒤에는 바꾸지 않습니다.
+
+- **질문**: 7.2의 B 단계에서 고른 설정(λ=0.1, m=1)의 rank loss가 BCE보다 테스트 TPR@1e-3를 올리는가.
+- **표본 수**: 30쌍에서 관측한 짝지은 차이의 표준편차는 0.0923입니다. 양측 α=0.05의 paired t 검정으로 +0.02를 검정력 80%로 찾으려면 170쌍이 필요하므로, seed 11~57을 더해 57 seed × 3 fold = 171쌍으로 정했습니다. 이 수보다 seed를 늘리거나 중간에 멈춰 판정하지 않습니다.
+- **주 검정**: 171쌍의 짝지은 차이에 대한 95% 신뢰구간(`eval.py`와 같은 계산). 하한이 0보다 크면 이득이 있다고 판정합니다.
+- **보조 검정**: 같은 seed의 fold 3개는 서로 독립이 아니므로, seed별 3 fold 평균에 대한 paired t 검정(57 seed)을 함께 봅니다. Wilcoxon signed-rank 검정과 rank loss가 이긴 쌍의 수도 적습니다.
+- **보고**: 원래 계획인 30쌍 결과와 171쌍 결과를, 어떤 결과가 나오든 함께 보고합니다.
+
+```bash
+python run_queue.py --out results --stages D --pick 0.1 1      # job 94개, T4 2장에서 약 5시간
+python analysis/extended_pairs.py kaggle_out/v4/results kaggle_out/v5/results
+```
+
+D 단계는 seed마다 baseline과 rank loss를 연달아 돌리므로, 중간에 끊겨도 끝난 seed는 온전한 쌍으로 남습니다. A~C와 같은 `--out` 폴더에서 돌리면 `--pick` 없이 B 단계의 `selection.json`을 읽습니다. `extended_pairs.py`는 여러 결과 폴더의 logit을 합쳐 30쌍과 171쌍의 결과를 함께 출력하고, 171쌍 중 빠진 쌍이 있으면 경고합니다. Kaggle에서는 [`kaggle_ext/nebula_run_ext.ipynb`](kaggle_ext/nebula_run_ext.ipynb)가 D 단계만 실행합니다.
