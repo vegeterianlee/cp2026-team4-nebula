@@ -1,7 +1,16 @@
-# Nebula 재현: 데이터셋과 전처리
+# Nebula 재현과 rank loss 실험 (4조)
 
-이 문서는 Quo Vadis Speakeasy 데이터셋에 적용한 전처리, 그 결과로 얻은 데이터, 점검 과정에서 발견한 데이터셋 자체의 문제를 정리합니다.
 재현 대상 논문은 Trizna et al., *Nebula: Self-Attention for Dynamic Malware Analysis*, IEEE TIFS 2024([코드](https://github.com/dtrizna/nebula))입니다.
+평가 지표(FoM)는 테스트셋에서 FPR 0.1%(1e-3)일 때의 TPR입니다. 이 문서는 맨 앞에 결과와 재현 명령의 위치를, 1~6절에 데이터셋과 전처리, 평가 코드를, 7절에 학습과 실험, 분석을 재현하는 명령을 정리합니다.
+
+## 결과 요약
+
+| 과제 항목 | 결과 | 근거 | 재현 명령 |
+|---|---|---|---|
+| 논문 재현 | 논문과 같은 학습량(2,116 step)에서 10 seed × 3 fold 평균 TPR@1e-3 0.439 ± 0.102. 저자 checkpoint는 우리 파이프라인에서 0.5185(논문 0.5213) | [`results/queue_run_kaggle_v4.md`](results/queue_run_kaggle_v4.md) A, 6절 | 7.2 |
+| 논문과의 차이 분석 | 결과를 바꾸는 문제 3개(하위 폴더 누락, sigmoid 동점, 시간 기준 학습량)를 고쳤다. 남은 차이 0.082는 fold 사이 표준편차 0.102보다 작고, 30개 fold 중 6개는 논문 값 이상이다 | [`results/baseline_run1.md`](results/baseline_run1.md), [`baseline_run2.md`](results/baseline_run2.md), 7.4 | 7.4 |
+| 개선: rank loss | BCE에 top-push hinge 항을 더해 30쌍을 짝지어 비교했다. TPR@1e-3 +0.020, 95% 신뢰구간 [−0.014, +0.055]로 0을 포함한다 | [`rankloss.py`](rankloss.py), [`results/queue_run_kaggle_v4.md`](results/queue_run_kaggle_v4.md) B, C | 7.2, 7.3 |
+| 이득이 작은 이유 | threshold를 정하는 정상 보고서 97개 중 앞 512 token이 학습 보고서와 같은 것은 0개이고, 가장 자주 나오는 7개에는 컴파일러 시작 코드만 기록되어 있다 | [`analysis/`](analysis/), 7.5 | 7.5 |
 
 ## 1. 원본 데이터셋
 
@@ -231,3 +240,97 @@ ev.compare(y, ev.load_runs("baseline"), ev.load_runs("rankloss"))
 ```
 
 검증: 저자 체크포인트로 테스트셋에서 TPR@1e-3 = 0.5185, AUC = 0.9586, F1 = 0.8854가 나와 베이스라인 노트북 결과와 같습니다.
+
+## 7. 학습, 실험, 분석 재현
+
+모든 명령은 `project/` 폴더에서 실행합니다. 데이터는 2절의 명령으로 `data/processed/`에 만듭니다.
+
+### 7.1 환경
+
+실험은 Kaggle notebook(GPU T4 2장, torch 2.11.0+cu130, scikit-learn 1.6.1)에서 돌렸습니다. [`kaggle/nebula_run.ipynb`](kaggle/nebula_run.ipynb)가 이 저장소의 `feat/rank-loss` branch를 받고, 아래 패키지를 설치한 뒤 7.2의 명령을 실행합니다.
+
+```bash
+pip install sentencepiece orjson nltk pefile lief speakeasy-emulator
+```
+
+같은 seed는 같은 환경에서 bit 단위로 같은 결과를 냅니다. 환경이 다르면 같은 seed도 결과가 다릅니다(seed 1763: Colab torch 2.14.1에서 0.494, Kaggle torch 2.11.0에서 0.442). 그래서 비교는 한 환경 안에서만 합니다.
+
+### 7.2 전체 실험: 명령 하나
+
+```bash
+python run_queue.py --out results
+```
+
+job 41개(설정 하나와 seed 하나, fold 3개)를 GPU 수만큼 나눠 실행하며, T4 2장에서 약 2시간 14분 걸립니다. 단계는 다음 순서로 진행합니다.
+
+1. **A 재현**: baseline(BCE), 논문 방식 분할, seed 1763 반복(`baseline_rep`)과 seed 1~10(`baseline`).
+2. **B 튜닝**: 앞 512 token이 같은 보고서를 한 group으로 묶은 grouped 분할의 검증셋만 씁니다. BCE(`g_bce`)와 λ ∈ {0.1, 0.3, 1} × m ∈ {0.5, 1, 2}, seed 1~2.
+3. **선택**: B의 검증 TPR@1e-3 평균이 가장 높은 (λ, m)을 고르고 `results/selection.json`에 적습니다. 테스트셋은 보지 않습니다.
+4. **C 최종**: 고른 설정의 rank loss(`rank_l0.1_m1`), 논문 방식 분할, seed 1~10.
+5. **보고**: `eval.py`로 baseline과 rank loss의 30쌍 비교를 출력합니다.
+
+결과 파일이 이미 있는 job은 건너뛰므로, 시간 제한으로 끊기면 같은 명령을 다시 실행해 이어 돌립니다. 2026-12-07 실행의 출력은 [`results/queue_run_kaggle_v4.md`](results/queue_run_kaggle_v4.md)에 있습니다. 설정 하나만 돌리려면 `train.py`를 직접 부릅니다.
+
+```bash
+python train.py --config baseline --seeds 1 2 3
+python train.py --config rank_l0.1_m1 --loss rank --lam 0.1 --margin 1 --seeds 1 2 3
+```
+
+### 7.3 개선 판정 (재학습 없음)
+
+```bash
+python eval.py --base baseline --new rank_l0.1_m1 --logits results/logits
+```
+
+출력: `paired TPR@0.001 over 30 (seed, fold) pairs: 0.4391 -> 0.4593, diff +0.0202, 95% CI [-0.0143, +0.0547] -> not significant`
+
+### 7.4 논문과의 차이 분석 (재학습 없음)
+
+```bash
+python analysis/gap_to_paper.py results
+```
+
+저장된 baseline logit 30개로 세 가지를 계산합니다. 같은 모델의 점수를 float32 sigmoid로 바꾸면 테스트 샘플의 34%가 정확히 1.0에서 동점이 되어 TPR@1e-3이 0.439에서 0.000으로 떨어집니다. fold 하나의 값은 0.136~0.628, seed 평균은 0.371~0.497로 퍼지고, 논문 값과의 차이 0.082는 fold 표준편차의 0.81배입니다. 같은 seed 1763은 Kaggle에서 0.442, Colab에서 0.494로 환경 차이가 0.052입니다.
+
+차이를 줄여 온 순서는 다음과 같습니다(Colab T4, seed 1763, 3 fold 평균, [`nebula_baseline_colab.ipynb`](nebula_baseline_colab.ipynb)).
+
+| 단계 | TPR@1e-3 |
+|---|---|
+| 논문 Table 7 | 0.521 |
+| 저자 checkpoint, 우리 파이프라인 | 0.518 |
+| 첫 실행: T4에서 5분(약 5,600 step), sigmoid 점수 | 0.055 |
+| 같은 학습량, logit 점수 | 0.443 |
+| 학습량을 논문의 2,116 step으로 고정 | 0.494 |
+| 같은 설정, Kaggle seed 1~10 (30 fold) | 0.439 ± 0.102 |
+
+### 7.5 이득이 작은 이유 분석 (재학습 없음)
+
+```bash
+python analysis/fpr_profile.py results           # 가설 1: FPR별 TPR 이득
+python analysis/hinge_activity.py results        # hinge 항이 batch에서 작동하는 비율
+python analysis/top_false_positives.py results   # 가설 2: threshold를 정하는 정상 보고서와 학습 데이터 중복
+```
+
+### 7.6 점검
+
+```bash
+python test_rankloss.py   # 손실 함수 단위 테스트
+python test_eval.py       # 평가 코드 점검
+```
+
+### 7.7 추가 실험: 171쌍 비교 (실행 전에 정한 계획)
+
+7.3의 30쌍 비교는 신뢰구간이 0을 포함해서, rank loss의 +0.020이 실제 이득인지 판정하지 못했습니다. 그래서 같은 비교를 seed를 늘려 한 번 더 합니다. 아래 계획은 D 단계를 실행하기 전에 정했고, 결과를 본 뒤에는 바꾸지 않습니다.
+
+- **질문**: 7.2의 B 단계에서 고른 설정(λ=0.1, m=1)의 rank loss가 BCE보다 테스트 TPR@1e-3를 올리는가.
+- **표본 수**: 30쌍에서 관측한 짝지은 차이의 표준편차는 0.0923입니다. 양측 α=0.05의 paired t 검정으로 +0.02를 검정력 80%로 찾으려면 170쌍이 필요하므로, seed 11~57을 더해 57 seed × 3 fold = 171쌍으로 정했습니다. 이 수보다 seed를 늘리거나 중간에 멈춰 판정하지 않습니다.
+- **주 검정**: 171쌍의 짝지은 차이에 대한 95% 신뢰구간(`eval.py`와 같은 계산). 하한이 0보다 크면 이득이 있다고 판정합니다.
+- **보조 검정**: 같은 seed의 fold 3개는 서로 독립이 아니므로, seed별 3 fold 평균에 대한 paired t 검정(57 seed)을 함께 봅니다. Wilcoxon signed-rank 검정과 rank loss가 이긴 쌍의 수도 적습니다.
+- **보고**: 원래 계획인 30쌍 결과와 171쌍 결과를, 어떤 결과가 나오든 함께 보고합니다.
+
+```bash
+python run_queue.py --out results --stages D --pick 0.1 1      # job 94개, T4 2장에서 약 5시간
+python analysis/extended_pairs.py kaggle_out/v4/results kaggle_out/v5/results
+```
+
+D 단계는 seed마다 baseline과 rank loss를 연달아 돌리므로, 중간에 끊겨도 끝난 seed는 온전한 쌍으로 남습니다. A~C와 같은 `--out` 폴더에서 돌리면 `--pick` 없이 B 단계의 `selection.json`을 읽습니다. `extended_pairs.py`는 여러 결과 폴더의 logit을 합쳐 30쌍과 171쌍의 결과를 함께 출력하고, 171쌍 중 빠진 쌍이 있으면 경고합니다. Kaggle에서는 [`kaggle_ext/nebula_run_ext.ipynb`](kaggle_ext/nebula_run_ext.ipynb)가 D 단계만 실행합니다.

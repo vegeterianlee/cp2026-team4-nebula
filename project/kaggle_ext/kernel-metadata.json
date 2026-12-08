@@ -1,0 +1,15 @@
+{
+ "id": "vegeterian/nebula-run-ext",
+ "title": "nebula-run-ext",
+ "code_file": "nebula_run_ext.ipynb",
+ "language": "python",
+ "kernel_type": "notebook",
+ "is_private": true,
+ "enable_gpu": true,
+ "enable_internet": true,
+ "dataset_sources": [
+  "vegeterian/nebula-dataset"
+ ],
+ "competition_sources": [],
+ "kernel_sources": []
+}
